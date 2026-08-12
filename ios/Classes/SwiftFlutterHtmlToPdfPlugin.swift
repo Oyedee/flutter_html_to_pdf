@@ -16,16 +16,24 @@ public class SwiftFlutterHtmlToPdfPlugin: NSObject, FlutterPlugin{
     switch call.method {
     case "convertHtmlToPdf":
         let args = call.arguments as? [String: Any]
-        let htmlFilePath = args!["htmlFilePath"] as? String
-        
+        guard let htmlFilePath = args?["htmlFilePath"] as? String else {
+            result(FlutterError(code: "INVALID_ARGUMENTS", message: "htmlFilePath is required", details: nil))
+            return
+        }
+
         // !!! this is workaround for issue with rendering PDF images on iOS !!!
-        let viewControler = UIApplication.shared.delegate?.window?!.rootViewController
-        wkWebView = WKWebView.init(frame: viewControler!.view.bounds)
+        // Safe window lookup: use connectedScenes API for iOS 13+, fallback to AppDelegate.window
+        guard let viewControler = getWindowRootViewController() else {
+            result(FlutterError(code: "NO_VIEW_CONTROLLER", message: "Unable to find root view controller", details: nil))
+            return
+        }
+
+        wkWebView = WKWebView.init(frame: viewControler.view.bounds)
         wkWebView.isHidden = true
         wkWebView.tag = 100
-        viewControler?.view.addSubview(wkWebView)
-        
-        let htmlFileContent = FileHelper.getContent(from: htmlFilePath!) // get html content from file
+        viewControler.view.addSubview(wkWebView)
+
+        let htmlFileContent = FileHelper.getContent(from: htmlFilePath) // get html content from file
         wkWebView.loadHTMLString(htmlFileContent, baseURL: Bundle.main.bundleURL) // load html into hidden webview
         
         urlObservation = wkWebView.observe(\.isLoading, changeHandler: { (webView, change) in
@@ -33,7 +41,7 @@ public class SwiftFlutterHtmlToPdfPlugin: NSObject, FlutterPlugin{
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
                 let convertedFileURL = PDFCreator.create(printFormatter: self.wkWebView.viewPrintFormatter())
                 let convertedFilePath = convertedFileURL.absoluteString.replacingOccurrences(of: "file://", with: "") // return generated pdf path
-                if let viewWithTag = viewControler?.view.viewWithTag(100) {
+                if let viewWithTag = viewControler.view.viewWithTag(100) {
                     viewWithTag.removeFromSuperview() // remove hidden webview when pdf is generated
                     
                     // clear WKWebView cache
@@ -56,4 +64,16 @@ public class SwiftFlutterHtmlToPdfPlugin: NSObject, FlutterPlugin{
         result(FlutterMethodNotImplemented)
     }
   }
-}
+
+  // Safe window lookup: iOS 13+ uses connectedScenes API, fallback to AppDelegate.window for older versions
+  private func getWindowRootViewController() -> UIViewController? {
+      if #available(iOS 13.0, *) {
+          // iOS 13+ approach using connectedScenes
+          if let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene {
+              return windowScene.windows.first?.rootViewController
+          }
+      }
+
+      // Fallback to legacy AppDelegate.window for iOS 12 and below
+      return UIApplication.shared.delegate?.window??.rootViewController
+  }
